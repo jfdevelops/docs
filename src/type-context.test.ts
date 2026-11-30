@@ -82,3 +82,18 @@ test('rejects missing relative example imports, including lazy imports in nested
   writeFileSync(path.join(context.directory, 'missing.ts'), 'export const value = 1;');
   expect(checkTypeContext(context.root, context.filename, context.pages)).toEqual([]);
 });
+
+
+test.each(['', '## Historical example\n\n', '**Before (v0)**\n\n'])('resolves historical block imports with explicit version selection after %j', (prose) => {
+  const context = fixture();
+  const previous = path.join(context.directory, '../v0');
+  mkdirSync(previous);
+  writeFileSync(path.join(previous, 'context.json'), JSON.stringify({ schemaVersion: 1, package: '@example/lib', tsconfig: 'tsconfig.json' }));
+  writeFileSync(path.join(previous, 'tsconfig.json'), JSON.stringify({ compilerOptions: { strict: true, types: [], target: 'es2023' }, include: ['*.ts'] }));
+  writeFileSync(path.join(previous, 'old-api.ts'), 'export function accepts(value: string) {}');
+  writeFileSync(path.join(context.directory, 'pages/index.context.json'), JSON.stringify({ fragments: [{ startsWith: 'import { accepts }', before: '', after: '', version: 'v0' }] }));
+  writeFileSync(path.join(context.pages, 'index.md'), prose + '```ts\nimport { accepts } from "./old-api";\naccepts("old");\n```');
+  expect(checkTypeContext(context.root, context.filename, context.pages)).toEqual([]);
+  writeFileSync(path.join(previous, 'old-api.ts'), 'export function accepts(value: number) {}');
+  expect(checkTypeContext(context.root, context.filename, context.pages).some((issue) => issue.message.includes('TS2345'))).toBe(true);
+});

@@ -98,7 +98,50 @@ function files(directory: string): string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => entry.isDirectory() ? files(path.join(directory, entry.name)) : [path.join(directory, entry.name)]);
 }
 
-function checkExampleModules(context: TypeContext, pagesDirectory: string, options: ts.CompilerOptions) {
+type ScriptBlock = { value: string; filename: string; line: number; version: string | undefined };
+
+function scriptBlocks(source: string) {
+  const blocks: ScriptBlock[] = [];
+  let activeVersion: string | undefined;
+
+  function visit(node: ReturnType<typeof fromMarkdown> | ReturnType<typeof fromMarkdown>['children'][number]) {
+    if (node.type === 'heading') {
+      activeVersion = undefined;
+    } else if (node.type === 'paragraph') {
+      const prose = source.slice(node.position?.start.offset, node.position?.end.offset);
+      const version = /^\*\*(?:Before|After)\s*\(v?(\d+)/.exec(prose);
+
+      if (version) {
+        activeVersion = 'v' + version[1];
+      }
+    }
+
+    if (node.type === 'code' && /^(?:ts|tsx|typescript|js|jsx|javascript)$/.test(node.lang ?? '')) {
+      const before = source.slice(0, node.position?.start.offset);
+      const prose = before.slice(Math.max(before.lastIndexOf('```'), 0));
+      const names = [...prose.matchAll(/`([^`\n]+\.tsx?)`/g)];
+      blocks.push({ value: node.value, filename: names.at(-1)?.[1] ?? 'index.tsx', line: node.position?.start.line ?? 1, version: activeVersion });
+    }
+
+    if ('children' in node) {
+      node.children.forEach(visit);
+    }
+  }
+
+  visit(fromMarkdown(source));
+
+  return blocks;
+}
+
+function matchesFragment(block: ScriptBlock, fragment: ContextFragment) {
+  return block.value.trimStart().startsWith(fragment.startsWith) && (!block.version || !fragment.version || block.version === fragment.version);
+}
+
+function fragmentContext(root: string, context: TypeContext, fragment: ContextFragment | undefined) {
+  return fragment?.version ? loadTypeContext(root, path.join(context.directory, '..', fragment.version, 'context.json')) : context;
+}
+
+function checkExampleModules(root: string, context: TypeContext, pagesDirectory: string, options: ts.CompilerOptions) {
   const issues: ContextIssue[] = [];
 
   if (!existsSync(pagesDirectory)) {
@@ -107,23 +150,9 @@ function checkExampleModules(context: TypeContext, pagesDirectory: string, optio
 
   for (const page of files(pagesDirectory).filter((file) => /\.mdx?$/.test(file))) {
     const source = readFileSync(page, 'utf8');
-    const blocks: Array<{ code: string; filename: string; line: number }> = [];
-
-    function visit(node: ReturnType<typeof fromMarkdown> | ReturnType<typeof fromMarkdown>['children'][number]) {
-      if (node.type === 'code' && /^(?:ts|tsx|typescript|js|jsx|javascript)$/.test(node.lang ?? '')) {
-        const before = source.slice(0, node.position?.start.offset);
-        const prose = before.slice(Math.max(before.lastIndexOf('```'), 0));
-        const names = [...prose.matchAll(/`([^`\n]+\.tsx?)`/g)];
-        blocks.push({ code: node.value, filename: names.at(-1)?.[1] ?? 'index.tsx', line: node.position?.start.line ?? 1 });
-      }
-
-      if ('children' in node) {
-        node.children.forEach(visit);
-      }
-    }
-
-    visit(fromMarkdown(source));
-    const parsed = blocks.map((block) => ts.createSourceFile(block.filename, block.code, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX));
+    const blocks = scriptBlocks(source);
+    const { fragments } = loadPageTypeContext(context, path.relative(pagesDirectory, page));
+    const parsed = blocks.map((block) => ts.createSourceFile(block.filename, block.value, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX));
     const exports = parsed.map((file) => {
       const names = new Set<string>();
 
@@ -157,11 +186,16 @@ function checkExampleModules(context: TypeContext, pagesDirectory: string, optio
     });
 
     for (const [index, file] of parsed.entries()) {
+      const block = blocks[index];
+      const fragment = block ? fragments.find((entry) => matchesFragment(block, entry)) : undefined;
+      const target = fragmentContext(root, context, fragment);
+      const targetOptions = target.tsconfig === context.tsconfig ? options : readTypeContextProject(target).options;
+
       function inspect(node: ts.Node) {
         const specifier = (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) ? node.moduleSpecifier : ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword ? node.arguments[0] : undefined;
 
         if (specifier && ts.isStringLiteral(specifier) && specifier.text.startsWith('.')) {
-          const resolved = ts.resolveModuleName(specifier.text, path.join(context.moduleRoot, blocks[index]?.filename ?? 'index.tsx'), options, ts.sys).resolvedModule;
+          const resolved = ts.resolveModuleName(specifier.text, path.join(target.moduleRoot, blocks[index]?.filename ?? 'index.tsx'), targetOptions, ts.sys).resolvedModule;
           const bindings = ts.isImportDeclaration(node) ? node.importClause?.namedBindings : undefined;
           const names = bindings && ts.isNamedImports(bindings) ? bindings.elements.map((element) => (element.propertyName ?? element.name).text) : [];
           const inline = !ts.isImportDeclaration(node) || node.importClause?.name ? [] : exports.filter((available) => names.length > 0 && names.every((name) => available.has(name)));
@@ -213,7 +247,7 @@ export function checkTypeContext(root: string, filename: string, pagesDirectory:
     const contextFiles = files(context.directory);
     const sourceFiles = contextFiles.filter((file) => /\.[cm]?tsx?$/.test(file));
     const included = new Set(project.fileNames.map((file) => path.resolve(file)));
-    issues.push(...checkExampleModules(context, pagesDirectory, project.options));
+    issues.push(...checkExampleModules(root, context, pagesDirectory, project.options));
 
     if (project.options.strict !== true || project.options.noImplicitAny === false || project.options.strictNullChecks === false || project.options.noCheck === true) {
       issues.push({ code: 'type-context-strict', file: context.tsconfig, message: 'Type contexts require strict checking without noCheck or disabled noImplicitAny/strictNullChecks.' });
@@ -240,42 +274,17 @@ export function checkTypeContext(root: string, filename: string, pagesDirectory:
 
       const { fragments, setup } = loadPageTypeContext(context, page);
       const source = readFileSync(markdown, 'utf8');
-      const tree = fromMarkdown(source);
-      const blocks: Array<{ value: string; version: string }> = [];
-      let activeVersion = path.basename(context.directory);
-
-      function visit(node: typeof tree | (typeof tree.children)[number]) {
-        if (node.type === 'heading') {
-          activeVersion = path.basename(context.directory);
-        } else if (node.type === 'paragraph') {
-          const prose = source.slice(node.position?.start.offset, node.position?.end.offset);
-          const version = /^\*\*(?:Before|After)\s*\(v?(\d+)/.exec(prose);
-
-          if (version) {
-            activeVersion = `v${version[1]}`;
-          }
-        }
-
-        if (node.type === 'code' && /^(?:ts|tsx|typescript|js|jsx|javascript)$/.test(node.lang ?? '')) {
-          blocks.push({ value: node.value, version: activeVersion });
-        }
-
-        if ('children' in node) {
-          node.children.forEach(visit);
-        }
-      }
-
-      visit(tree);
+      const blocks = scriptBlocks(source);
 
       for (const [index, fragment] of fragments.entries()) {
-        const matches = blocks.filter((block) => block.value.trimStart().startsWith(fragment.startsWith) && (!fragment.version || block.version === fragment.version));
+        const matches = blocks.filter((block) => matchesFragment(block, fragment));
 
         if (matches.length === 0) {
           issues.push({ code: 'type-context-selector', file, message: `No code block matches ${JSON.stringify(fragment.startsWith)}.` });
         }
 
         for (const [match, block] of matches.entries()) {
-          const target = fragment.version ? loadTypeContext(root, path.join(context.directory, '..', fragment.version, 'context.json')) : context;
+          const target = fragmentContext(root, context, fragment);
           const modules = target.tsconfig === context.tsconfig ? virtual : historical.get(target.tsconfig) ?? new Map<string, string>();
 
           if (target.tsconfig !== context.tsconfig) {

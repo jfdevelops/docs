@@ -1,5 +1,11 @@
 # @jfdevelops/docs
 
+## 0.3.0
+
+### Minor Changes
+
+- 9b96dce: Add library-owned, versioned documentation type contexts, compiler validation for setup modules and partial examples, and manifest metadata and loader APIs for rendering hosts.
+
 ## 0.2.0
 
 ### Minor Changes

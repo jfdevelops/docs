@@ -97,3 +97,40 @@ test.each(['', '## Historical example\n\n', '**Before (v0)**\n\n'])('resolves hi
   writeFileSync(path.join(previous, 'old-api.ts'), 'export function accepts(value: number) {}');
   expect(checkTypeContext(context.root, context.filename, context.pages).some((issue) => issue.message.includes('TS2345'))).toBe(true);
 });
+
+
+test('keeps the default current wrapper off labeled historical blocks', () => {
+  const context = fixture();
+  const previous = path.join(context.directory, '../v0');
+  mkdirSync(previous);
+  writeFileSync(path.join(previous, 'context.json'), JSON.stringify({ schemaVersion: 1, package: '@example/lib', tsconfig: 'tsconfig.json' }));
+  writeFileSync(path.join(previous, 'tsconfig.json'), JSON.stringify({ compilerOptions: { strict: true, types: [], target: 'es2023' }, include: ['**/*.ts'] }));
+  writeFileSync(path.join(previous, 'api.ts'), 'export function accepts(value: string) {}');
+  writeFileSync(path.join(context.directory, 'api.ts'), 'export function accepts(value: number) {}');
+  writeFileSync(path.join(context.directory, 'pages/index.context.json'), JSON.stringify({ fragments: [
+    { startsWith: 'import { accepts }', before: '', after: '' },
+    { startsWith: 'import { accepts }', before: '', after: '', version: 'v0' },
+  ] }));
+  writeFileSync(path.join(context.pages, 'index.md'), '**Before (v0)**\n\n```ts\nimport { accepts } from "./api";\naccepts("old");\n```\n\n**After (v1)**\n\n```ts\nimport { accepts } from "./api";\naccepts(1);\n```');
+  expect(checkTypeContext(context.root, context.filename, context.pages)).toEqual([]);
+});
+
+test.each([false, true])('isolates historical page setup (historical setup present: %j)', (hasSetup) => {
+  const context = fixture();
+  const previous = path.join(context.directory, '../v0');
+  mkdirSync(path.join(previous, 'pages'), { recursive: true });
+  writeFileSync(path.join(previous, 'context.json'), JSON.stringify({ schemaVersion: 1, package: '@example/lib', tsconfig: 'tsconfig.json' }));
+  const options = { strict: true, types: [], target: 'es2023', module: 'esnext', moduleResolution: 'bundler', paths: { '@api': ['./api.ts'] } };
+  for (const directory of [previous, context.directory]) {
+    writeFileSync(path.join(directory, 'tsconfig.json'), JSON.stringify({ compilerOptions: options, include: ['**/*.ts'] }));
+  }
+  writeFileSync(path.join(context.directory, 'api.ts'), 'export const currentOnly = 1;');
+  writeFileSync(path.join(context.directory, 'pages/index.context.ts'), 'import { currentOnly } from "@api"; export const count = currentOnly;');
+  writeFileSync(path.join(previous, 'api.ts'), 'export function accepts(value: string) {}');
+  if (hasSetup) {
+    writeFileSync(path.join(previous, 'pages/index.context.ts'), 'export const count = "historical";');
+  }
+  writeFileSync(path.join(context.directory, 'pages/index.context.json'), JSON.stringify({ fragments: [{ startsWith: 'accepts(', before: 'import { accepts } from "@api";' + (hasSetup ? '' : 'const count = "local";'), after: '', version: 'v0' }] }));
+  writeFileSync(path.join(context.pages, 'index.md'), '```ts\naccepts(count);\n```');
+  expect(checkTypeContext(context.root, context.filename, context.pages)).toEqual([]);
+});

@@ -133,8 +133,8 @@ function scriptBlocks(source: string) {
   return blocks;
 }
 
-function matchesFragment(block: ScriptBlock, fragment: ContextFragment) {
-  return block.value.trimStart().startsWith(fragment.startsWith) && (!block.version || !fragment.version || block.version === fragment.version);
+function matchesFragment(block: ScriptBlock, fragment: ContextFragment, currentVersion: string) {
+  return block.value.trimStart().startsWith(fragment.startsWith) && (!block.version || block.version === (fragment.version ?? currentVersion));
 }
 
 function fragmentContext(root: string, context: TypeContext, fragment: ContextFragment | undefined) {
@@ -187,7 +187,7 @@ function checkExampleModules(root: string, context: TypeContext, pagesDirectory:
 
     for (const [index, file] of parsed.entries()) {
       const block = blocks[index];
-      const fragment = block ? fragments.find((entry) => matchesFragment(block, entry)) : undefined;
+      const fragment = block ? fragments.find((entry) => matchesFragment(block, entry, path.basename(context.directory))) : undefined;
       const target = fragmentContext(root, context, fragment);
       const targetOptions = target.tsconfig === context.tsconfig ? options : readTypeContextProject(target).options;
 
@@ -272,12 +272,12 @@ export function checkTypeContext(root: string, filename: string, pagesDirectory:
         continue;
       }
 
-      const { fragments, setup } = loadPageTypeContext(context, page);
+      const { fragments } = loadPageTypeContext(context, page);
       const source = readFileSync(markdown, 'utf8');
       const blocks = scriptBlocks(source);
 
       for (const [index, fragment] of fragments.entries()) {
-        const matches = blocks.filter((block) => matchesFragment(block, fragment));
+        const matches = blocks.filter((block) => matchesFragment(block, fragment, path.basename(context.directory)));
 
         if (matches.length === 0) {
           issues.push({ code: 'type-context-selector', file, message: `No code block matches ${JSON.stringify(fragment.startsWith)}.` });
@@ -292,6 +292,7 @@ export function checkTypeContext(root: string, filename: string, pagesDirectory:
           }
 
           const name = path.join(target.moduleRoot, `__docs_fragment_${modules.size}_${index}_${match}.tsx`);
+          const { setup } = loadPageTypeContext(target, page);
           const setupText = setup ? readFileSync(setup, 'utf8') : '';
           // Setup imports use stable project aliases, shared with the rendering host.
           modules.set(name.replace(/\\/g, '/'), `${setupText}\n${fragment.before}\n${block.value}\n${fragment.after}\nexport {};`);

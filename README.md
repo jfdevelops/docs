@@ -100,6 +100,52 @@ The check validates versions in all four, and rejects install commands in an `sh
 
 Writing guidance lives in the `jf-docs` skill from `@jfdevelops/skills`.
 
+## Library-owned code contexts
+
+Keep the source modules and compiler setup needed by your examples in the library repository. The rendering application consumes this context; it should not invent replacement declarations for library APIs.
+
+```text
+docs/maintainers/type-contexts/react/v1/
+  context.json
+  tsconfig.json
+  modules/registration.ts
+  pages/guides/fields.context.tsx
+  pages/guides/fields.context.json
+```
+
+`context.json` declares a versioned contract. Paths are relative to its directory; the compiler project must remain inside the repository, and the module root must remain inside this context directory.
+
+```json
+{
+  "schemaVersion": 1,
+  "package": "@acme/react-widgets",
+  "tsconfig": "tsconfig.json",
+  "moduleRoot": "modules"
+}
+```
+
+Use a strict, no-emit compiler project that includes all modules and page setup files. Configure public package paths to real source or built declarations, including companion exports. If workspace packages use conflicting private aliases, build their declarations first. Map `@docs/examples/*` to `./modules/*` for imports in page setup; those aliases also work when a host injects setup into a virtual example. Keep relative imports between example modules.
+
+Page setup follows the public page's relative path: `guides/fields.md` uses `pages/guides/fields.context.tsx` (or `.ts`). Export the actual example bindings needed by its snippets. A sibling `.context.json` supplies wrappers for deliberately partial examples:
+
+```json
+{
+  "fragments": [
+    {
+      "startsWith": "onChange:",
+      "before": "import { createWidget } from '@acme/react-widgets';\ncreateWidget({",
+      "after": "});"
+    }
+  ]
+}
+```
+
+Selectors match the trimmed beginning of a TypeScript or JavaScript code block, including blocks inside lists and blockquotes. Every selector must match. The checker compiles each matching block with its page setup and wrapper; include all necessary imports in the setup or wrapper. A migration wrapper can declare `"version": "v2"` to use the sibling v2 context and its pinned historical dependency instead of current types. No special prose label is required; optional bold `Before (v2)` or `After (v2)` paragraphs disambiguate matching blocks for different versions. A wrapper without `version` defaults to the current context and does not match a block explicitly labeled for another version. Relative imports and page setup in a selected fragment use that same sibling context; if it has no matching page setup, none is injected. Generated reference contexts require running generation before checking; fix their examples in source comments, never in generated Markdown.
+
+`jfdevelops-docs check` automatically checks every context. Repositories with a separate content checker can run `jfdevelops-docs check-types`. These checks compile the context modules and explicitly wrapped fragments, and reject unresolved relative imports in all script fences. A named import can also resolve to one unambiguous exported example on the same page. They do not claim that every standalone or partial reference fence is a complete program. Keep rendering tests for actual hover output in the consuming application.
+
+The generated manifest adds an optional `typeContext` path to each version. Hosts can use `loadTypeContext`, `readTypeContextProject`, and `loadPageTypeContext` from `@jfdevelops/docs` to resolve the same sources and compiler configuration. Preserve package and version selection, resolve example imports from `moduleRoot`, and hide injected setup and wrappers in the rendered output. Context files stay outside public navigation.
+
 ## Development
 
 Requires Node.js 22.12.0 or newer and pnpm 10.28.1.

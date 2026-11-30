@@ -4,12 +4,14 @@ import { parseArgs } from 'node:util';
 import { checkDocs } from './check.js';
 import { loadConfig, type DocsConfig, type DocsOptions } from './config.js';
 import { generateDocs } from './generate.js';
+import { checkTypeContexts } from './type-context.js';
 
 const usage = `Usage: jfdevelops-docs <command> [options]
 
 Commands:
   generate   Write the API reference, docs/docs.json and every meta.json
   check      Validate every page, link and install command
+  check-types Compile library-owned docs context modules and fragments
 
 Options:
   --root <dir>         Project root (default: the current directory)
@@ -80,6 +82,21 @@ async function main() {
   }
 
   const root = path.resolve(values.root ?? process.cwd());
+
+  if (command === 'check-types') {
+    const errors = checkTypeContexts(root);
+
+    for (const error of errors) {
+      console.error(`${error.file}: [${error.code}] ${error.message}`);
+    }
+
+    if (errors.length === 0) {
+      console.log('Docs type contexts passed.');
+    }
+
+    return errors.length > 0 ? 1 : 0;
+  }
+
   const config = loadConfig(root, readOverrides(values));
 
   switch (command) {

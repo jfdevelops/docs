@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { loadConfig, type DocsConfig } from './config.js';
+import { typeContextPath } from './type-context.js';
 
 /**
  * Builds docs/docs.json and every meta.json from the docs tree. Both are generated and gitignored;
@@ -56,6 +57,7 @@ export type DocsManifest = {
       path: string;
       package: { name: string; endpointVersion: string | null };
       navigation: NavigationEntry[];
+      typeContext?: string | undefined;
     }>;
   }>;
 };
@@ -293,6 +295,7 @@ export function buildDocsNavigation({ root, config = loadConfig(root) }: { root:
           status: version.status,
           path: version.path,
           package: { name: core.name, endpointVersion: version.endpointVersion },
+          typeContext: typeContextPath(root, framework.id, version.id),
           navigation: buildDirectory(version.full, version.full, {
             title: version.id,
             metaFiles,

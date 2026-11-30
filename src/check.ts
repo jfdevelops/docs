@@ -7,6 +7,7 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import { loadConfig, type DocsConfig } from './config.js';
+import { checkTypeContexts } from './type-context.js';
 import {
   buildDocsNavigation,
   listVersions,
@@ -47,7 +48,7 @@ export { parseFrontmatter };
  * Validates every public page against the docs content contract. docs.json
  * and meta.json are generated
  * from the same tree, so the checker builds them in memory instead of reading
- * them. It uses Node builtins only.
+ * them. Library-owned type contexts are checked with TypeScript.
  */
 // Install commands get one fence per package manager, labeled with its name.
 export const PACKAGE_MANAGERS = ['npm', 'pnpm', 'yarn', 'bun'];
@@ -887,7 +888,7 @@ function isFamilyPackage(word: string, family: string) {
 /** Runs every check. `root` is the repository root. */
 export function checkDocs({ root, config = loadConfig(root) }: { root: string; config?: DocsConfig }) {
   const examplesDir = config.examples;
-  const errors: DocsIssue[] = [];
+  const errors: DocsIssue[] = checkTypeContexts(root);
   const docsRoot = path.join(root, 'docs');
   const stats: DocsStats = {
     versions: 0,
